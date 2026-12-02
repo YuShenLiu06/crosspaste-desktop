@@ -6,10 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.Code
@@ -17,6 +13,7 @@ import com.composables.icons.materialsymbols.rounded.Document_scanner
 import com.composables.icons.materialsymbols.rounded.Extension
 import com.composables.icons.materialsymbols.rounded.Terminal
 import com.crosspaste.ui.CliTool
+import com.crosspaste.ui.LocalMainWindowDrafts
 import com.crosspaste.ui.LocalThemeExtState
 import com.crosspaste.ui.MCP
 import com.crosspaste.ui.NavigationManager
@@ -36,7 +33,7 @@ fun ExtensionContentView() {
     val navigateManager = koinInject<NavigationManager>()
     val themeExt = LocalThemeExtState.current
 
-    var isProxyExpanded by remember { mutableStateOf(false) }
+    val drafts = LocalMainWindowDrafts.current
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -44,8 +41,8 @@ fun ExtensionContentView() {
     ) {
         item {
             ProxySection(
-                isExpanded = isProxyExpanded,
-                onToggle = { isProxyExpanded = !isProxyExpanded },
+                isExpanded = drafts.proxyExpanded,
+                onToggle = { drafts.proxyExpanded = !drafts.proxyExpanded },
             )
         }
 

@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.ApplicationScope
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -42,6 +43,21 @@ import kotlin.time.Duration.Companion.seconds
 
 private val windowIdleTimeout = 30.seconds
 private val historySwitchTimeout = 2.seconds
+
+internal class MainWindowDrafts {
+    var sourcePattern by mutableStateOf("")
+    var proxy by mutableStateOf<ProxySettingsDraft?>(null)
+    var proxyExpanded by mutableStateOf(false)
+}
+
+internal data class ProxySettingsDraft(
+    val useManualProxy: Boolean,
+    val protocol: String,
+    val hostname: String,
+    val port: String,
+)
+
+internal val LocalMainWindowDrafts = staticCompositionLocalOf<MainWindowDrafts> { error("No main window drafts") }
 
 internal fun handleFirstLaunch(
     firstLaunch: Boolean,
@@ -139,19 +155,32 @@ fun ApplicationScope.CrossPasteWindows(exiting: Boolean) {
         }
     val mainMounted = retainWindowWhileIdle(mainWindowInfo.show, releaseMainEarly)
     val mainWindowState = rememberSaveableStateHolder()
+    // The native window can be destroyed while these two settings fields still have edits.
+    val drafts = remember { MainWindowDrafts() }
     if (mainMounted) {
         // Keep the navigation state across disposal while giving each window a new controller.
         mainWindowState.SaveableStateProvider("mainWindow") {
             val navController = rememberNavController()
             val entry by navController.currentBackStackEntryAsState()
             SideEffect {
+                val destination = entry?.destination
+                if (destination != null) {
+                    if (!destination.hasRoute<SourceControl>()) drafts.sourcePattern = ""
+                    if (!destination.hasRoute<Extension>()) {
+                        drafts.proxy = null
+                        drafts.proxyExpanded = false
+                    }
+                }
                 // Keep the full idle period on forms and settings pages that hold local edits.
                 canReleaseMainOnSwitch =
-                    entry?.destination?.let {
+                    destination?.let {
                         it.hasRoute<Devices>() || it.hasRoute<About>() || it.hasRoute<ChangeLog>()
                     } == true
             }
-            CompositionLocalProvider(LocalNavHostController provides navController) {
+            CompositionLocalProvider(
+                LocalNavHostController provides navController,
+                LocalMainWindowDrafts provides drafts,
+            ) {
                 MainWindow(windowIcon)
             }
         }

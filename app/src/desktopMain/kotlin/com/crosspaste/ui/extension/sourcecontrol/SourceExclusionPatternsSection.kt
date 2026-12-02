@@ -15,10 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -30,6 +26,7 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.Remove
 import com.composables.icons.materialsymbols.rounded.Search
 import com.crosspaste.i18n.GlobalCopywriter
+import com.crosspaste.ui.LocalMainWindowDrafts
 import com.crosspaste.ui.LocalThemeExtState
 import com.crosspaste.ui.base.GeneralIconButton
 import com.crosspaste.ui.base.IconData
@@ -58,13 +55,15 @@ fun SourceExclusionPatternsSection(
     val copywriter = koinInject<GlobalCopywriter>()
     val themeExt = LocalThemeExtState.current
 
-    var input by remember { mutableStateOf("") }
+    val drafts = LocalMainWindowDrafts.current
+    val input = drafts.sourcePattern
     val canSubmit = input.isNotBlank()
     // A duplicate is not added but the intent is already met, so clear either way.
     val submit = {
-        if (canSubmit) {
-            onAdd(input)
-            input = ""
+        val pattern = drafts.sourcePattern
+        if (pattern.isNotBlank()) {
+            onAdd(pattern)
+            drafts.sourcePattern = ""
         }
     }
 
@@ -85,7 +84,7 @@ fun SourceExclusionPatternsSection(
         ) {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = { drafts.sourcePattern = it },
                 placeholder = {
                     Text(
                         text = copywriter.getText("source_exclusion_pattern_hint"),

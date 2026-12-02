@@ -22,9 +22,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,9 +30,12 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.Device_hub
 import com.composables.icons.materialsymbols.rounded.Expand_more
+import com.crosspaste.config.DesktopAppConfig
 import com.crosspaste.config.DesktopConfigManager
 import com.crosspaste.i18n.GlobalCopywriter
+import com.crosspaste.ui.LocalMainWindowDrafts
 import com.crosspaste.ui.LocalThemeExtState
+import com.crosspaste.ui.ProxySettingsDraft
 import com.crosspaste.ui.base.AnimatedSegmentedControl
 import com.crosspaste.ui.base.IconData
 import com.crosspaste.ui.base.PortTextField
@@ -67,13 +67,12 @@ fun ProxySection(
 
     val rotation by animateFloatAsState(if (isExpanded) 180f else 0f)
 
-    var useManualProxy by remember { mutableStateOf(config.useManualProxy) }
+    val drafts = LocalMainWindowDrafts.current
+    val proxy = drafts.proxy ?: config.proxyDraft()
 
-    var protocol by remember { mutableStateOf(config.proxyType) }
-
-    var hostname by remember { mutableStateOf(config.proxyHost) }
-
-    var port by remember { mutableStateOf(config.proxyPort) }
+    fun updateProxy(edit: (ProxySettingsDraft) -> ProxySettingsDraft) {
+        drafts.proxy = edit(drafts.proxy ?: proxy)
+    }
 
     SettingSectionCard {
         SettingListItem(
@@ -102,42 +101,45 @@ fun ProxySection(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(tiny3X),
                 ) {
-                    ProxyRadioButton(copywriter.getText("no_proxy"), !useManualProxy) {
-                        useManualProxy = false
+                    ProxyRadioButton(copywriter.getText("no_proxy"), !proxy.useManualProxy) {
+                        updateProxy { it.copy(useManualProxy = false) }
                     }
-                    ProxyRadioButton(copywriter.getText("manual_proxy_configuration"), useManualProxy) {
-                        useManualProxy = true
+                    ProxyRadioButton(copywriter.getText("manual_proxy_configuration"), proxy.useManualProxy) {
+                        updateProxy { it.copy(useManualProxy = true) }
                     }
                 }
 
-                if (useManualProxy) {
+                if (proxy.useManualProxy) {
                     ManualConfigContent(
-                        protocol = protocol,
-                        onProtocolChange = { protocol = it },
-                        hostname = hostname,
-                        onHostnameChange = {
-                            hostname = it
-                        },
-                        port = port,
-                        onPortChange = {
-                            port = it
-                        },
+                        protocol = proxy.protocol,
+                        onProtocolChange = { protocol -> updateProxy { it.copy(protocol = protocol) } },
+                        hostname = proxy.hostname,
+                        onHostnameChange = { hostname -> updateProxy { it.copy(hostname = hostname) } },
+                        port = proxy.port,
+                        onPortChange = { port -> updateProxy { it.copy(port = port) } },
                     ) {
+                        val saved = drafts.proxy ?: proxy
                         configManager.updateConfig(
                             listOf("useManualProxy", "proxyType", "proxyHost", "proxyPort"),
                             listOf(
-                                useManualProxy,
-                                protocol,
-                                hostname,
-                                port,
+                                saved.useManualProxy,
+                                saved.protocol,
+                                saved.hostname,
+                                saved.port,
                             ),
                         )
+                        if (configManager.getCurrentConfig().proxyDraft() == saved) {
+                            drafts.proxy = null
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private fun DesktopAppConfig.proxyDraft(): ProxySettingsDraft =
+    ProxySettingsDraft(useManualProxy, proxyType, proxyHost, proxyPort)
 
 @Composable
 private fun ManualConfigContent(
