@@ -51,18 +51,6 @@ class PasteSelectionViewModel(
             initialValue = listOf(0),
         )
 
-    val currentPasteDataList: StateFlow<List<PasteData>> =
-        combine(
-            searchViewModel.searchResults,
-            selectedIndexes,
-        ) { results, indexes ->
-            indexes.mapNotNull { index -> results.getOrNull(index) }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
-            initialValue = listOf(),
-        )
-
     /**
      * Keyboard highlight in the tag bar: an index into the tag list, where `tags.size` is the
      * add-tag chip. Only shown while the tag bar holds focus.

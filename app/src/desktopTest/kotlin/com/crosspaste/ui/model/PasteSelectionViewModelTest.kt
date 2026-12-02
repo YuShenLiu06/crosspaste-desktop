@@ -1,10 +1,12 @@
 package com.crosspaste.ui.model
 
 import com.crosspaste.app.DesktopAppWindowManager
+import com.crosspaste.config.DesktopAppConfig
 import com.crosspaste.paste.PasteData
 import com.crosspaste.paste.PasteTag
 import com.crosspaste.paste.PasteType
 import com.crosspaste.paste.PasteboardService
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -42,7 +44,16 @@ class PasteSelectionViewModelTest {
         }
 
     private val appWindowManager = mockk<DesktopAppWindowManager>(relaxed = true)
-    private val pasteboardService = mockk<PasteboardService>(relaxed = true)
+    private val pasteboardService =
+        mockk<PasteboardService> {
+            every { configManager } returns
+                mockk {
+                    every { getCurrentConfig() } returns DesktopAppConfig(language = "en")
+                }
+            coEvery {
+                tryWritePasteboard(any<PasteData>(), any(), any(), any())
+            } returns Result.success(null)
+        }
 
     private fun createVm(): PasteSelectionViewModel =
         PasteSelectionViewModel(appWindowManager, pasteboardService, searchViewModel)
@@ -60,6 +71,24 @@ class PasteSelectionViewModelTest {
      * because the combine uses WhileSubscribed which requires active subscription.
      */
     private suspend fun PasteSelectionViewModel.awaitSelectedIndexes(): List<Int> = selectedIndexes.first()
+
+    private suspend fun PasteSelectionViewModel.assertQuickPasteWrites(expected: PasteData) {
+        coEvery { appWindowManager.hideSearchWindowAndPaste(1, any()) } coAnswers {
+            val preparePaste = secondArg<suspend (Int) -> Boolean>()
+            preparePaste(0)
+        }
+
+        toPaste()
+
+        coVerify(exactly = 1) {
+            pasteboardService.tryWritePasteboard(
+                pasteData = expected,
+                localOnly = true,
+                scope = any(),
+                updateCreateTime = true,
+            )
+        }
+    }
 
     @BeforeTest
     fun setUp() {
@@ -547,7 +576,7 @@ class PasteSelectionViewModelTest {
             advanceUntilIdle()
 
             assertEquals(listOf(2), vm.awaitSelectedIndexes())
-            assertEquals(listOf(results[1]), vm.currentPasteDataList.first())
+            vm.assertQuickPasteWrites(results[1])
         }
 
     @Test
@@ -594,6 +623,6 @@ class PasteSelectionViewModelTest {
             vm.selectNext()
             advanceUntilIdle()
 
-            assertEquals(listOf(results[2]), vm.currentPasteDataList.first())
+            vm.assertQuickPasteWrites(results[2])
         }
 }

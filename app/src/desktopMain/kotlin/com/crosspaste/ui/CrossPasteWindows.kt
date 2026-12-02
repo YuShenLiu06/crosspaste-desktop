@@ -193,13 +193,13 @@ fun ApplicationScope.CrossPasteWindows(exiting: Boolean) {
 
     val pastePanelButtonInfo by appWindowManager.pastePanelButtonInfo.collectAsState()
     if (pastePanelButtonInfo.show) {
-        PastePanelButtonWindow(windowIcon)
+        PastePanelButtonWindow()
     }
 
     val pastePanelWindowInfo by appWindowManager.pastePanelWindowInfo.collectAsState()
     val pastePanelMounted = retainWindowWhileIdle(pastePanelWindowInfo.show)
     if (pastePanelMounted) {
-        PastePanelWindow(windowIcon)
+        PastePanelWindow()
     }
 
     val bubbleWindowInfo by appWindowManager.bubbleWindowInfo.collectAsState()

@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.painter.Painter
 import com.crosspaste.app.DesktopAppWindowManager
 import com.crosspaste.platform.Platform
 import com.crosspaste.ui.DesktopContext.PastePanelWindowContext
@@ -23,7 +22,7 @@ import org.koin.compose.koinInject
  * the active window, that focus is never lost.
  */
 @Composable
-fun PastePanelWindow(windowIcon: Painter?) {
+fun PastePanelWindow() {
     val appWindowManager = koinInject<DesktopAppWindowManager>()
     val pastePanelViewModel = koinInject<PastePanelViewModel>()
     val platform = koinInject<Platform>()
