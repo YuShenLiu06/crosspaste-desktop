@@ -33,7 +33,7 @@ interface MacosApi : Library {
         account: String,
     ): Pointer?
 
-    fun setPassword(
+    fun addPassword(
         service: String,
         account: String,
         password: String,

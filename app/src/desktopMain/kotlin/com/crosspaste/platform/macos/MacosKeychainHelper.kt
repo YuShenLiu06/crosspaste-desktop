@@ -10,11 +10,11 @@ object MacosKeychainHelper {
         account: String,
     ): String? = getString(MacosApi.INSTANCE.getPassword(service, account))
 
-    fun setPassword(
+    fun addPassword(
         service: String,
         account: String,
         password: String,
-    ): Boolean = MacosApi.INSTANCE.setPassword(service, account, password)
+    ): Boolean = MacosApi.INSTANCE.addPassword(service, account, password)
 
     fun updatePassword(
         service: String,

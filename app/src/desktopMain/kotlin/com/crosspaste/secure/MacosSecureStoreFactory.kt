@@ -11,6 +11,8 @@ import com.crosspaste.utils.EncryptUtils
 import com.crosspaste.utils.getAppEnvUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 class MacosSecureStoreFactory(
     private val appInfo: AppInfo,
@@ -32,47 +34,32 @@ class MacosSecureStoreFactory(
         runBlocking {
             val service = "crosspaste-${appEnvUtils.getCurrentAppEnv().name}-${appInfo.appInstanceId}"
             val file = filePersist.path.toFile()
-            if (file.exists()) {
-                logger.info { "Found secureKeyPair encrypt file" }
-                val bytes = file.readBytes()
-                val password = MacosKeychainHelper.getPassword(service, appInfo.userName)
-                password?.let {
-                    logger.info { "Found password in keychain by $service ${appInfo.userName}" }
-                    runCatching {
-                        val secretKey = EncryptUtils.stringToSecretKey(it)
-                        val decryptData = EncryptUtils.decryptData(secretKey, bytes)
-                        val secureKeyPair = secureKeyPairSerializer.decodeSecureKeyPair(decryptData)
-                        return@runBlocking GeneralSecureStore(secureKeyPair, secureKeyPairSerializer, secureIO)
-                    }.onFailure { e ->
-                        logger.error(e) { "Decrypt secureKeyPair error" }
-                    }
-                }
+            val password = MacosKeychainHelper.getPassword(service, appInfo.userName)
 
-                if (file.delete()) {
-                    logger.info { "Delete secureKeyPair encrypt file" }
+            if (!Files.notExists(file.toPath(), NOFOLLOW_LINKS)) {
+                // A denied Keychain read must leave the existing identity intact.
+                checkNotNull(password) {
+                    "Cannot read the existing CrossPaste key. Unlock the login Keychain, allow CrossPaste access, and reopen the app."
                 }
-            } else {
-                logger.info { "Not found secureKeyPair encrypt file" }
+                val secretKey = EncryptUtils.stringToSecretKey(password)
+                val data = EncryptUtils.decryptData(secretKey, file.readBytes())
+                val secureKeyPair = secureKeyPairSerializer.decodeSecureKeyPair(data)
+                return@runBlocking GeneralSecureStore(secureKeyPair, secureKeyPairSerializer, secureIO)
             }
 
             logger.info { "Generate secureKeyPair" }
             val secureKeyPair = CryptographyUtils.generateSecureKeyPair()
             val data = secureKeyPairSerializer.encodeSecureKeyPair(secureKeyPair)
-            val password = MacosKeychainHelper.getPassword(service, appInfo.userName)
 
             val secretKey =
-                password?.let {
-                    logger.info { "Found password in keychain by $service ${appInfo.userName}" }
-                    EncryptUtils.stringToSecretKey(it)
-                } ?: run {
-                    logger.info { "Not found password in keychain by $service ${appInfo.userName}" }
-                    val secretKey = EncryptUtils.generateAESKey()
-                    MacosKeychainHelper.setPassword(
-                        service,
-                        appInfo.userName,
-                        EncryptUtils.secretKeyToString(secretKey),
-                    )
-                    secretKey
+                password?.let(EncryptUtils::stringToSecretKey) ?: EncryptUtils.generateAESKey().also { newKey ->
+                    val added =
+                        MacosKeychainHelper.addPassword(
+                            service,
+                            appInfo.userName,
+                            EncryptUtils.secretKeyToString(newKey),
+                        )
+                    check(added) { "Cannot add the CrossPaste key to the login Keychain." }
                 }
             val encryptData = EncryptUtils.encryptData(secretKey, data)
             filePersist.saveBytes(encryptData)

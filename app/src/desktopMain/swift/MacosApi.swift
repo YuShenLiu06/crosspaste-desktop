@@ -185,8 +185,8 @@ public func getPassword(service: UnsafePointer<CChar>, account: UnsafePointer<CC
     return nil
 }
 
-@_cdecl("setPassword")
-public func setPassword(service: UnsafePointer<CChar>, account: UnsafePointer<CChar>, password: UnsafePointer<CChar>) -> Bool {
+@_cdecl("addPassword")
+public func addPassword(service: UnsafePointer<CChar>, account: UnsafePointer<CChar>, password: UnsafePointer<CChar>) -> Bool {
     let serviceString = String(cString: service)
     let accountString = String(cString: account)
     let passwordString = String(cString: password)
@@ -201,24 +201,7 @@ public func setPassword(service: UnsafePointer<CChar>, account: UnsafePointer<CC
         kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
     ]
 
-    // Try to add the item to the keychain
-    let status = SecItemAdd(query as CFDictionary, nil)
-
-    if status == errSecDuplicateItem {
-        // Entry already exists, update it instead
-        let searchQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceString,
-            kSecAttrAccount as String: accountString
-        ]
-        let updateFields: [String: Any] = [
-            kSecValueData as String: passwordData
-        ]
-        let updateStatus = SecItemUpdate(searchQuery as CFDictionary, updateFields as CFDictionary)
-        return updateStatus == errSecSuccess
-    }
-
-    return status == errSecSuccess
+    return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
 }
 
 @_cdecl("updatePassword")
