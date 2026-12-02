@@ -197,7 +197,7 @@ fun desktopAppModule(
                 .Builder()
                 .strongReferencesEnabled(true)
                 .weakReferencesEnabled(true)
-                .maxSizeBytes(256L * 1024L * 1024L)
+                .maxSizeBytes(64L * 1024L * 1024L)
                 .build()
         }
         single<VideoThumbnailLoader> { DesktopVideoThumbnailLoader(get(), get()) }

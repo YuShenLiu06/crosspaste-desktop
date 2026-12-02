@@ -7,6 +7,8 @@ import com.crosspaste.path.AppPathProvider
 import com.crosspaste.presist.FilePersist
 import com.crosspaste.presist.OneFilePersist
 import com.crosspaste.ui.AwtExceptionHandler
+import com.sun.jna.NativeLibrary
+import com.sun.jna.Platform
 import io.github.oshai.kotlinlogging.KLogger
 
 /**
@@ -19,6 +21,10 @@ import io.github.oshai.kotlinlogging.KLogger
  * subsystem that forces the phase choice.
  */
 object DesktopBootstrap {
+
+    private const val M_MMAP_THRESHOLD = -3
+    private const val NATIVE_MMAP_THRESHOLD_BYTES = 128 * 1024
+    private const val SKIKO_GPU_CACHE_LIMIT = "skiko.gpu.resourceCacheLimit"
 
     /**
      * Phase 1 — runs from `CrossPaste.bootstrap()`, the first call in
@@ -61,5 +67,38 @@ object DesktopBootstrap {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             logger.error(throwable) { "Uncaught exception in thread: $thread" }
         }
+    }
+
+    internal fun configureGuiMemory(logger: KLogger) {
+        if (Platform.isMac() && Platform.isARM() && Platform.is64Bit()) {
+            if (configureMacGpuCache(System.getenv("MallocSpaceEfficient"))) {
+                logger.info { "macOS GPU resource cache limited to 16 MiB" }
+            }
+        }
+        configureLinuxAllocator(logger)
+    }
+
+    internal fun configureMacGpuCache(allocatorMode: String?): Boolean {
+        // The launcher sets the native allocator before the JVM starts. Set the
+        // matching graphics default before Skiko reads its system properties.
+        if (allocatorMode != "1" || System.getProperty(SKIKO_GPU_CACHE_LIMIT) != null) return false
+        System.setProperty(SKIKO_GPU_CACHE_LIMIT, "16M")
+        return true
+    }
+
+    private fun configureLinuxAllocator(logger: KLogger) {
+        if (!Platform.isLinux() || System.getenv("MALLOC_MMAP_THRESHOLD_") != null) return
+        val glibcTunables = System.getenv("GLIBC_TUNABLES")?.split(':')
+        if (glibcTunables?.any { it.startsWith("glibc.malloc.mmap_threshold=") } == true) return
+
+        // glibc can raise this threshold after freeing image buffers. Keep the initial
+        // threshold so later large buffers can return their pages when released.
+        runCatching {
+            val libc = NativeLibrary.getInstance(Platform.C_LIBRARY_NAME)
+            libc.getFunction("gnu_get_libc_version")
+            libc.getFunction("mallopt").invokeInt(arrayOf(M_MMAP_THRESHOLD, NATIVE_MMAP_THRESHOLD_BYTES))
+        }.onSuccess { applied ->
+            if (applied == 1) logger.info { "Linux native mmap threshold set to $NATIVE_MMAP_THRESHOLD_BYTES bytes" }
+        }.onFailure { logger.debug(it) { "Linux native allocation defaults retained" } }
     }
 }

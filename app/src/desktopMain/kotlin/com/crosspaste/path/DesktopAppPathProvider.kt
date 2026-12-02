@@ -28,10 +28,10 @@ interface AppPathProvider : PathProvider {
 }
 
 /**
- * The payload directory every packaged launcher passes as
+ * The directory every packaged launcher passes as
  * `compose.application.resources.dir`: `app` on Windows, `Contents/Resources`
- * on macOS, `lib/app` on Linux. Normalized first so `..` segments cannot skew
- * the parent walks that derive the install root from it.
+ * or `Contents/app/resources` on macOS, `lib/app` on Linux. Normalize it before
+ * the parent walks that derive the install root.
  */
 private fun SystemProperty.launcherResourcesDir(): Path =
     getOption("compose.application.resources.dir")?.toPath(normalize = true)
@@ -219,26 +219,29 @@ class MacosAppPathProvider : AppPathProvider {
 
     override val userHome: Path = Paths.get(systemProperty.get("user.home")).toOkioPath()
 
-    override val pasteAppPath: Path = getAppJarPath().noOptionParent.noOptionParent.normalized()
+    override val pasteAppJarPath: Path = systemProperty.launcherResourcesDir()
 
-    override val pasteAppJarPath: Path = getAppJarPath()
+    private val bundleContentsPath =
+        pasteAppJarPath.noOptionParent.let { resourcesParent ->
+            val contents = resourcesParent.noOptionParent
+            if (pasteAppJarPath.name == "resources" &&
+                resourcesParent.name == "app" &&
+                contents.name == "Contents" &&
+                contents.noOptionParent.name.endsWith(".app", ignoreCase = true)
+            ) {
+                contents
+            } else {
+                resourcesParent
+            }
+        }
 
-    override val pasteAppExePath: Path = getAppExePath()
+    override val pasteAppPath: Path = bundleContentsPath.noOptionParent
+
+    override val pasteAppExePath: Path = bundleContentsPath.resolve("runtime/Contents/Home/lib")
 
     override val pasteUserPath: Path = getUserPath()
 
     private val pathProvider: PathProvider = DesktopPathProvider(pasteAppPath, pasteUserPath)
-
-    private fun getAppJarPath(): Path = systemProperty.launcherResourcesDir()
-
-    private fun getAppExePath(): Path =
-        getAppJarPath()
-            .noOptionParent
-            .resolve("runtime")
-            .resolve("Contents")
-            .resolve("Home")
-            .resolve("lib")
-            .normalized()
 
     private fun getUserPath(): Path {
         val appSupportPath =

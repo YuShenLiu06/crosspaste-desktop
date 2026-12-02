@@ -26,6 +26,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -314,6 +315,8 @@ class PasteExportImportServiceTest {
 
             val textItem = createTextPasteItem(text = "service export test")
             val pasteData = createPasteDataForType(PasteType.TEXT_TYPE, textItem)
+            val progressReached = CompletableDeferred<Unit>()
+            val finishExport = CompletableDeferred<Unit>()
 
             // Mock dependencies
             val pasteDao = mockk<PasteDao>()
@@ -321,6 +324,8 @@ class PasteExportImportServiceTest {
             coEvery { pasteDao.batchReadPasteData(any(), any(), any()) } coAnswers {
                 val dealPasteData = thirdArg<(PasteData) -> Unit>()
                 dealPasteData(pasteData)
+                progressReached.complete(Unit)
+                finishExport.await()
                 1L
             }
 
@@ -352,7 +357,17 @@ class PasteExportImportServiceTest {
             exportService.export(exportParam) { progress ->
                 if (progress == 1f || progress < 0f) done.complete(progress)
             }
+            try {
+                withTimeout(10.seconds) { progressReached.await() }
+                val reopenedView = exportService.exportProgress.first()
+                assertTrue(reopenedView.isExporting)
+                assertEquals(0.99f, reopenedView.fraction)
+            } finally {
+                finishExport.complete(Unit)
+            }
             assertEquals(1f, withTimeout(10.seconds) { done.await() })
+            val finished = withTimeout(10.seconds) { exportService.exportProgress.first { !it.isExporting } }
+            assertEquals(0f, finished.fraction)
 
             // Verify export produced a file
             val exportedFiles = exportDir.listFiles { _, name -> name.endsWith(".data") }

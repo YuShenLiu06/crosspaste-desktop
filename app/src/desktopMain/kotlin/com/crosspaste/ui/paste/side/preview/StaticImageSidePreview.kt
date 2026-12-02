@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -35,6 +36,8 @@ import com.crosspaste.ui.base.TransparentBackground
 import com.crosspaste.ui.theme.AppUISize.gigantic
 import com.crosspaste.ui.theme.AppUISize.tiny
 import okio.Path
+
+internal const val MAX_HISTORY_THUMBNAIL_EDGE = 224
 
 @Composable
 fun BoxScope.StaticImageSidePreview(
@@ -58,13 +61,19 @@ fun BoxScope.StaticImageSidePreview(
             }
         }
 
+    // Size history thumbnails for the card, with a fixed limit on large displays.
+    val thumbnailDensity = LocalDensity.current.density.coerceAtLeast(1f)
+    val divisor =
+        maxOf(thumbnailDensity, maxOf(requestSize.width, requestSize.height) / MAX_HISTORY_THUMBNAIL_EDGE)
     val request =
-        remember(pasteFileCoordinate, requestSize) {
+        remember(pasteFileCoordinate, requestSize, divisor) {
             ImageRequest
                 .Builder(platformContext)
                 .data(ImageItem(pasteFileCoordinate))
-                .size(width = requestSize.width.toInt(), height = requestSize.height.toInt())
-                .precision(Precision.INEXACT)
+                .size(
+                    width = (requestSize.width / divisor).toInt().coerceAtLeast(1),
+                    height = (requestSize.height / divisor).toInt().coerceAtLeast(1),
+                ).precision(Precision.INEXACT)
                 .crossfade(true)
                 .build()
         }

@@ -2,6 +2,8 @@ package com.crosspaste.ui.paste.side.preview
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,13 +14,125 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import okio.Path.Companion.toOkioPath
 import okio.Path.Companion.toPath
+import java.awt.Color
+import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+import javax.imageio.ImageIO
+import kotlin.io.path.createTempFile
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.writeBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SkiaAnimatedImageViewTest {
+
+    @Test
+    fun `gif poster decodes a bounded first frame`() {
+        val file = createTempFile(suffix = ".gif")
+        try {
+            val image = BufferedImage(1200, 600, BufferedImage.TYPE_INT_RGB)
+            val graphics = image.createGraphics()
+            try {
+                graphics.color = Color.RED
+                graphics.fillRect(0, 0, 1200, 600)
+            } finally {
+                graphics.dispose()
+            }
+            assertTrue(ImageIO.write(image, "gif", file.toFile()))
+
+            val poster = readGifPoster(file.toOkioPath(), 1200, 600)
+            assertEquals(Size(1200f, 600f), poster.canvasSize)
+            assertEquals(200, poster.image.width)
+            assertEquals(100, poster.image.height)
+            assertEquals(Color.RED.rgb, poster.image.getRGB(100, 50))
+        } finally {
+            file.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun `gif preflight reads only a complete logical screen descriptor`() {
+        val file = createTempFile(suffix = ".gif")
+        try {
+            val path = file.toOkioPath()
+            val header =
+                ByteBuffer
+                    .allocate(13)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .put("GIF87a".encodeToByteArray())
+                    .putShort(40_000.toShort())
+                    .putShort(2160)
+                    .array()
+            file.writeBytes(header)
+            assertEquals(Size(40_000f, 2160f), readGifLogicalSize(path))
+
+            header[4] = '9'.code.toByte()
+            file.writeBytes(header)
+            assertEquals(Size(40_000f, 2160f), readGifLogicalSize(path))
+
+            file.writeBytes(header.copyOf(12))
+            assertNull(readGifLogicalSize(path))
+            header[0] = 'X'.code.toByte()
+            file.writeBytes(header)
+            assertNull(readGifLogicalSize(path))
+
+            header[0] = 'G'.code.toByte()
+            header[6] = 0
+            header[7] = 0
+            file.writeBytes(header)
+            assertNull(readGifLogicalSize(path))
+        } finally {
+            file.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun `gif poster preserves an offset frame that extends past the logical screen`() {
+        val file = createTempFile(suffix = ".gif")
+        try {
+            // Logical screen 4 x 4, red frame 8 x 6 starting at (10, 6).
+            val encoded = "R0lGODdhBAAEAIEAAP8AAAAAAAAAAAAAACwKAAYACAAGAAAIDgABCBxIsKDBgwgTDgwIADs="
+            file.writeBytes(Base64.getDecoder().decode(encoded))
+            val poster = readGifPoster(file.toOkioPath(), 4, 4)
+            assertEquals(Size(18f, 12f), poster.canvasSize)
+            assertEquals(Color.RED.rgb, poster.image.getRGB(11, 7))
+            assertEquals(0, poster.image.getRGB(0, 0))
+        } finally {
+            file.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun `native decoder reads pixels after temporary encoded data closes`() =
+        runTest {
+            val file = createTempFile(suffix = ".gif")
+            try {
+                val source = BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB)
+                source.setRGB(4, 4, Color.RED.rgb)
+                assertTrue(ImageIO.write(source, "gif", file.toFile()))
+                val decoder = SkiaCodecDecoder.load(file.toOkioPath())
+                try {
+                    val buffer = decoder.newBuffer()
+                    try {
+                        assertTrue(decoder.decodeFrame(buffer, 0))
+                        assertEquals(Color.RED.rgb, buffer.asImageBitmap().toPixelMap()[4, 4].toArgb())
+                    } finally {
+                        buffer.close()
+                    }
+                } finally {
+                    decoder.close()
+                }
+            } finally {
+                file.deleteIfExists()
+            }
+        }
 
     @Test
     fun `isAnimatedImage returns true for lowercase gif`() {

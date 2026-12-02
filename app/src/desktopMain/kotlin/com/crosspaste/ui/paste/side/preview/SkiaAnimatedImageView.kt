@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.Broken_image
 import com.crosspaste.ui.base.SmartImageDisplayStrategy
@@ -29,14 +30,22 @@ import com.crosspaste.ui.theme.AppUISize.tiny
 import com.crosspaste.utils.extension
 import com.crosspaste.utils.ioDispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okio.Path
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
+import org.w3c.dom.Element
+import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.imageio.ImageIO
+import kotlin.math.ceil
 import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
@@ -44,6 +53,8 @@ private val logger = KotlinLogging.logger {}
 // Many GIFs declare 0ms per frame; browsers clamp to ~100ms. 20ms (~50fps) is
 // a conservative floor that still respects intentionally fast animations.
 internal const val MIN_FRAME_DURATION_MS = 20
+
+private const val MAX_ANIMATED_PREVIEW_PIXELS = 1920L * 1080
 
 // Extensions whose animation Coil 3 cannot play on desktop, so we route them
 // through Skia's Codec instead. Add new entries here when extending support
@@ -164,24 +175,51 @@ fun SkiaAnimatedImageView(
     val playing by rememberUpdatedState(isPlaying)
 
     LaunchedEffect(path) {
-        val decoder =
-            withContext(ioDispatcher) {
-                runCatching { SkiaCodecDecoder.load(path) }
-                    .onFailure { logger.warn(it) { "Failed to decode animated image: $path" } }
-                    .getOrNull()
+        // The dispatcher can cancel the return to Compose after the native decoder was opened.
+        var pendingDecoder: FrameDecoder? = null
+        try {
+            val posterState =
+                withContext(ioDispatcher) {
+                    try {
+                        val logicalSize = readGifLogicalSize(path)
+                        ensureActive()
+                        if (logicalSize != null && logicalSize.exceedsAnimationLimit()) {
+                            return@withContext gifPosterState(path, logicalSize)
+                        }
+
+                        val decoder = SkiaCodecDecoder.load(path)
+                        pendingDecoder = decoder
+                        val codecSize = decoder.srcSize
+                        if (!codecSize.exceedsAnimationLimit()) return@withContext null
+
+                        // Skia may enlarge the canvas to fit the first frame of a malformed GIF.
+                        pendingDecoder = null
+                        decoder.close()
+                        ensureActive()
+                        gifPosterState(path, codecSize)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        logger.warn(failure) { "Failed to decode animated image: $path" }
+                        FrameState.Failed
+                    }
+                }
+            if (posterState != null) {
+                frameState = posterState
+                return@LaunchedEffect
             }
 
-        if (decoder == null) {
-            frameState = FrameState.Failed
-            return@LaunchedEffect
+            val decoder = checkNotNull(pendingDecoder)
+            pendingDecoder = null
+            runAnimationLoop(
+                decoder = decoder,
+                isPlaying = { playing },
+                awaitPlaying = { snapshotFlow { playing }.first { it } },
+                onReady = { bitmap, size -> frameState = FrameState.Ready(bitmap, size) },
+            )
+        } finally {
+            pendingDecoder?.close()
         }
-
-        runAnimationLoop(
-            decoder = decoder,
-            isPlaying = { playing },
-            awaitPlaying = { snapshotFlow { playing }.first { it } },
-            onReady = { bitmap, size -> frameState = FrameState.Ready(bitmap, size) },
-        )
     }
 
     when (val current = frameState) {
@@ -206,7 +244,78 @@ fun SkiaAnimatedImageView(
     }
 }
 
-private class SkiaCodecDecoder(
+private fun Size.exceedsAnimationLimit(): Boolean = width.toLong() * height.toLong() > MAX_ANIMATED_PREVIEW_PIXELS
+
+// The header and logical screen descriptor are enough to bypass the encoded-data
+// copy for oversized GIFs. Leave incomplete or other formats to Skia.
+internal fun readGifLogicalSize(path: Path): Size? {
+    val header = path.toFile().inputStream().use { it.readNBytes(13) }
+    if (header.size != 13) return null
+    val signature = header.decodeToString(endIndex = 6)
+    if (signature != "GIF87a" && signature != "GIF89a") return null
+    val dimensions = ByteBuffer.wrap(header, 6, 4).order(ByteOrder.LITTLE_ENDIAN)
+    val width = dimensions.short.toInt() and 0xFFFF
+    val height = dimensions.short.toInt() and 0xFFFF
+    return if (width > 0 && height > 0) Size(width.toFloat(), height.toFloat()) else null
+}
+
+private fun gifPosterState(
+    path: Path,
+    sourceSize: Size,
+): FrameState.Ready {
+    val poster = readGifPoster(path, sourceSize.width.toInt(), sourceSize.height.toInt())
+    return FrameState.Ready(poster.image.toComposeImageBitmap(), poster.canvasSize)
+}
+
+internal data class GifPoster(
+    val image: BufferedImage,
+    val canvasSize: Size,
+)
+
+// GIF animation needs two source-sized buffers. Decode a small first frame
+// directly for large cards, including the frame's offset in the logical canvas.
+internal fun readGifPoster(
+    path: Path,
+    width: Int,
+    height: Int,
+): GifPoster {
+    val input = checkNotNull(ImageIO.createImageInputStream(path.toFile()))
+    return input.use { stream ->
+        val reader = ImageIO.getImageReadersByFormatName("gif").next()
+        try {
+            reader.setInput(stream, true, true)
+            val metadata = reader.getImageMetadata(0)
+            val root = metadata.getAsTree(metadata.nativeMetadataFormatName) as Element
+            val frame = root.getElementsByTagName("ImageDescriptor").item(0) as Element
+            val x = frame.getAttribute("imageLeftPosition").toInt()
+            val y = frame.getAttribute("imageTopPosition").toInt()
+            val canvasWidth = maxOf(width, x + reader.getWidth(0))
+            val canvasHeight = maxOf(height, y + reader.getHeight(0))
+            val longestEdge = maxOf(canvasWidth, canvasHeight)
+            val sample = ceil(longestEdge.toDouble() / MAX_HISTORY_THUMBNAIL_EDGE).toInt().coerceAtLeast(1)
+            val params = reader.defaultReadParam
+            params.setSourceSubsampling(sample, sample, 0, 0)
+            val image = reader.read(0, params)
+            val poster =
+                BufferedImage(
+                    (canvasWidth - 1) / sample + 1,
+                    (canvasHeight - 1) / sample + 1,
+                    BufferedImage.TYPE_INT_ARGB,
+                )
+            val graphics = poster.createGraphics()
+            try {
+                graphics.drawImage(image, x / sample, y / sample, null)
+            } finally {
+                graphics.dispose()
+            }
+            GifPoster(poster, Size(canvasWidth.toFloat(), canvasHeight.toFloat()))
+        } finally {
+            reader.dispose()
+        }
+    }
+}
+
+internal class SkiaCodecDecoder private constructor(
     private val codec: Codec,
 ) : FrameDecoder {
     private val framesInfo = codec.framesInfo
@@ -236,7 +345,13 @@ private class SkiaCodecDecoder(
     companion object {
         fun load(path: Path): SkiaCodecDecoder {
             val bytes = path.toFile().readBytes()
-            return SkiaCodecDecoder(Codec.makeFromData(Data.makeFromBytes(bytes)))
+            val codec = Data.makeFromBytes(bytes).use { Codec.makeFromData(it) }
+            return try {
+                SkiaCodecDecoder(codec)
+            } catch (failure: Throwable) {
+                codec.close()
+                throw failure
+            }
         }
     }
 }

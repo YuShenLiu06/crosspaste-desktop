@@ -502,7 +502,8 @@ compose.desktop {
             // If we want to use arthas attach application in production environment,
             // we need to use
             // includeAllModules = true
-            modules("jdk.charsets", "java.net.http")
+            // HikariCP and the SQLite JDBC driver also need these modules in the linked runtime.
+            modules("jdk.charsets", "java.net.http", "java.management", "java.naming", "java.sql", "java.sql.rowset")
 
             val appEnv = project.findProperty("appEnv")?.toString() ?: "DEVELOPMENT"
 
@@ -547,6 +548,26 @@ compose.desktop {
                 macOS {
                     bundleID = "com.crosspaste.mac"
                     appCategory = "public.app-category.utilities"
+
+                    val process = Runtime.getRuntime().exec(arrayOf("uname", "-m"))
+                    val result =
+                        process.inputStream
+                            .bufferedReader()
+                            .use { it.readText() }
+                            .trim()
+                    val allocatorEnvironment =
+                        if (os.isMacOsX && result == "arm64") {
+                            """
+                            <key>LSEnvironment</key>
+                            <dict>
+                                <key>MallocSpaceEfficient</key>
+                                <string>1</string>
+                            </dict>
+                            """.trimIndent()
+                        } else {
+                            ""
+                        }
+
                     infoPlist {
                         dockName = "CrossPaste"
                         extraKeysRawXml = """
@@ -556,15 +577,9 @@ compose.desktop {
                         <string>This application needs accessibility permissions to enhance your interaction with the system.</string>
                         <key>LSMinimumSystemVersion</key>
                         <string>10.15.0</string>
+                        $allocatorEnvironment
                     """
                     }
-
-                    val process = Runtime.getRuntime().exec(arrayOf("uname", "-m"))
-                    val result =
-                        process.inputStream
-                            .bufferedReader()
-                            .use { it.readText() }
-                            .trim()
 
                     if (result == "x86_64" || buildFullPlatform) {
                         getJbrReleases(

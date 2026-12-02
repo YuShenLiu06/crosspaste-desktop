@@ -5,6 +5,7 @@ import com.crosspaste.paste.PasteData
 import com.crosspaste.paste.PasteTag
 import com.crosspaste.paste.PasteType
 import com.crosspaste.paste.PasteboardService
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,14 @@ class PasteSelectionViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun `quick paste keeps the panel open while history is empty`() =
+        runTest {
+            createVm().toPaste()
+
+            coVerify(exactly = 0) { appWindowManager.hideSearchWindowAndPaste(any(), any()) }
+        }
 
     @Test
     fun `initial focused element is PASTE_LIST`() {

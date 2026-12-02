@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -104,7 +105,14 @@ fun SidePasteboardContentView() {
     // the window is hidden, so a show-keyed effect/remember inside this composable never observes
     // the hide/show transition and cannot reliably reset scroll on reopen.
     val searchListState = remember { LazyListState() }
-    pasteSelectionViewModel.searchListState = searchListState
+    DisposableEffect(pasteSelectionViewModel, searchListState) {
+        pasteSelectionViewModel.searchListState = searchListState
+        onDispose {
+            if (pasteSelectionViewModel.searchListState === searchListState) {
+                pasteSelectionViewModel.searchListState = null
+            }
+        }
+    }
     val adapter = rememberScrollbarAdapter(scrollState = searchListState)
     var showScrollbar by remember { mutableStateOf(false) }
     var scrollJob: Job? by remember { mutableStateOf(null) }

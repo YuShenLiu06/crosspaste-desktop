@@ -72,7 +72,7 @@ class GeneralPasteSearchViewModel(
                     }
             }.stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
                 initialValue = listOf(),
             )
 }

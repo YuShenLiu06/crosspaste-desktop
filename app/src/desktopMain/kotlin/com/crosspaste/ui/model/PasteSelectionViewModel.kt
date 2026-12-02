@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +47,7 @@ class PasteSelectionViewModel(
             indexesOf(results, ids)
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
             initialValue = listOf(0),
         )
 
@@ -60,7 +59,7 @@ class PasteSelectionViewModel(
             indexes.mapNotNull { index -> results.getOrNull(index) }
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
             initialValue = listOf(),
         )
 
@@ -239,12 +238,12 @@ class PasteSelectionViewModel(
      * is invisible, so effects inside it never observe the hide/show transition and cannot reliably
      * reset on reopen.
      */
-    suspend fun resetToTop() {
+    fun resetToTop() {
         _selectedIds.value = listOf()
         // Don't rely on the type filter losing focus while hidden to close its menu
         closeTypeMenu()
         _highlightedTagIndex.value = 0
-        searchListState?.scrollToItem(0)
+        searchListState?.requestScrollToItem(0)
     }
 
     fun clickSelectedIndex(
@@ -273,16 +272,17 @@ class PasteSelectionViewModel(
     }
 
     suspend fun toPaste() {
-        currentPasteDataList.first().let { pasteDataList ->
-            appWindowManager.hideSearchWindowAndPaste(pasteDataList.size) { index ->
-                withContext(ioDispatcher) {
-                    pasteboardService
-                        .tryWritePasteboard(
-                            pasteData = pasteDataList[index],
-                            localOnly = true,
-                            updateCreateTime = true,
-                        ).isSuccess
-                }
+        val results = searchViewModel.searchResults.value
+        val pasteDataList = indexesOf(results, _selectedIds.value).mapNotNull { results.getOrNull(it) }
+        if (pasteDataList.isEmpty()) return
+        appWindowManager.hideSearchWindowAndPaste(pasteDataList.size) { index ->
+            withContext(ioDispatcher) {
+                pasteboardService
+                    .tryWritePasteboard(
+                        pasteData = pasteDataList[index],
+                        localOnly = true,
+                        updateCreateTime = true,
+                    ).isSuccess
             }
         }
         _selectedIds.value = listOf()

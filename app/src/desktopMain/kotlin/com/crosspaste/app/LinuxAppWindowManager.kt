@@ -14,8 +14,12 @@ import com.crosspaste.platform.linux.LinuxDesktopEntry
 import com.crosspaste.platform.linux.api.PortalHandles
 import com.crosspaste.platform.linux.api.RemoteDesktopPortalKeyboard
 import com.crosspaste.platform.linux.api.X11Api
+import com.crosspaste.utils.ioDispatcher
+import com.crosspaste.utils.pollUntil
 import com.sun.jna.Native
+import com.sun.jna.NativeLibrary
 import com.sun.jna.NativeLong
+import com.sun.jna.Platform.C_LIBRARY_NAME
 import com.sun.jna.platform.unix.X11.Window
 import io.ktor.util.collections.ConcurrentSet
 import kotlinx.coroutines.delay
@@ -24,9 +28,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.Path
 import okio.Path.Companion.toPath
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class LinuxAppWindowManager(
     private val appInfo: AppInfo,
@@ -58,6 +64,12 @@ class LinuxAppWindowManager(
     }
 
     private val classNameSet: MutableSet<String> = ConcurrentSet()
+
+    private val mallocTrim by lazy {
+        runCatching { NativeLibrary.getInstance(C_LIBRARY_NAME).getFunction("malloc_trim") }
+            .onFailure { logger.debug(it) { "Allocator does not support releasing idle pages" } }
+            .getOrNull()
+    }
 
     private var _cachedMainWindow: Window? = null
     private var _cachedSearchWindow: Window? = null
@@ -187,6 +199,20 @@ class LinuxAppWindowManager(
         portalKeyboard.close()
     }
 
+    override suspend fun releaseIdleWindowMemory() {
+        withContext(ioDispatcher) {
+            if (mainWindowInfo.value.show ||
+                searchWindowInfo.value.show ||
+                pastePanelWindowInfo.value.show ||
+                bubbleWindowInfo.value.show
+            ) {
+                return@withContext
+            }
+            runCatching { mallocTrim?.invokeInt(arrayOf(NativeLong(0))) }
+                .onFailure { logger.debug(it) { "Could not release idle allocator pages" } }
+        }
+    }
+
     override fun saveCurrentActiveAppInfo() {
         prevLinuxAppInfo.value = X11Api.getActiveWindow(requireXInputFocus = isWaylandSession)
     }
@@ -215,6 +241,21 @@ class LinuxAppWindowManager(
     }
 
     override suspend fun focusSearchWindow(windowTrigger: WindowTrigger) {
+        val ready =
+            pollUntil(1.seconds, 10.milliseconds) {
+                searchComposeWindow?.isShowing == true || !getCurrentSearchWindowInfo().show
+            }
+        if (!ready || !getCurrentSearchWindowInfo().show) return
+
+        // Let AWT finish focusing a newly mapped XWayland window before asking the compositor again.
+        if (isWaylandSession &&
+            pollUntil(150.milliseconds, 10.milliseconds) {
+                searchComposeWindow?.isFocused == true || !getCurrentSearchWindowInfo().show
+            }
+        ) {
+            return
+        }
+
         if (windowTrigger == WindowTrigger.SHORTCUT) {
             val xServerTime = lazyShortcutKeysAction.value.event?.`when`
             X11Api.bringToFront(searchWindow, source = NativeLong(2), xServerTime?.let { NativeLong(it) })

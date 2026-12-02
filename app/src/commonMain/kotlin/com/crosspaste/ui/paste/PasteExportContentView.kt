@@ -56,9 +56,7 @@ import com.crosspaste.ui.theme.AppUISize.tiny4XRoundedCornerShape
 import com.crosspaste.ui.theme.AppUISize.xxLarge
 import com.crosspaste.ui.theme.AppUISize.xxxxLarge
 import com.crosspaste.utils.FileUtils
-import com.crosspaste.utils.GlobalCoroutineScope.mainCoroutineDispatcher
 import com.crosspaste.utils.getFileUtils
-import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @Composable
@@ -80,9 +78,9 @@ fun PasteExportContentView() {
 
     var maxFileSize by remember { mutableStateOf(config.maxSyncFileSize) }
 
-    // Export progress state
-    var progressing by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0f) }
+    val exportProgress by pasteExportService.exportProgress.collectAsState()
+    val progressing = exportProgress.isExporting
+    val progress = exportProgress.fraction
 
     val themeExt = LocalThemeExtState.current
 
@@ -121,19 +119,6 @@ fun PasteExportContentView() {
                             fileUtils = fileUtils,
                             pasteExportService = pasteExportService,
                             pasteExportParamFactory = pasteExportParamFactory,
-                            onProgressChange = {
-                                progress = it
-                                // 1f means export finished
-                                // < 0f means export failed
-                                if (progress == 1f || progress < 0f) {
-                                    progressing = false
-                                    progress = 0f
-                                }
-                            },
-                            onExportStart = {
-                                progress = 0f
-                                progressing = true
-                            },
                         )
                     },
                 ) {
@@ -304,8 +289,6 @@ private fun handleExportClick(
     fileUtils: FileUtils,
     pasteExportService: PasteExportService,
     pasteExportParamFactory: PasteExportParamFactory<Any>,
-    onProgressChange: (Float) -> Unit,
-    onExportStart: () -> Unit,
 ) {
     appFileChooser.openFileChooserToExport { path ->
         val pasteExportParam =
@@ -321,12 +304,6 @@ private fun handleExportClick(
                 exportPath = path,
             )
 
-        onExportStart()
-
-        pasteExportService.export(pasteExportParam) { progress ->
-            mainCoroutineDispatcher.launch {
-                onProgressChange(progress)
-            }
-        }
+        pasteExportService.export(pasteExportParam)
     }
 }

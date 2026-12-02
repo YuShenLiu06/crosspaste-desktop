@@ -8,7 +8,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopBootstrapTest {
@@ -16,12 +18,16 @@ class DesktopBootstrapTest {
     private var originalProxySelector: ProxySelector? = null
     private var originalAwtHandlerProperty: String? = null
     private var originalUncaughtHandler: Thread.UncaughtExceptionHandler? = null
+    private var originalGpuCacheLimit: String? = null
+
+    private val gpuCacheLimit = "skiko.gpu.resourceCacheLimit"
 
     @BeforeTest
     fun snapshotProcessState() {
         originalProxySelector = ProxySelector.getDefault()
         originalAwtHandlerProperty = System.getProperty("sun.awt.exception.handler")
         originalUncaughtHandler = Thread.getDefaultUncaughtExceptionHandler()
+        originalGpuCacheLimit = System.getProperty(gpuCacheLimit)
     }
 
     @AfterTest
@@ -30,6 +36,22 @@ class DesktopBootstrapTest {
         originalAwtHandlerProperty?.let { System.setProperty("sun.awt.exception.handler", it) }
             ?: System.clearProperty("sun.awt.exception.handler")
         Thread.setDefaultUncaughtExceptionHandler(originalUncaughtHandler)
+        originalGpuCacheLimit?.let { System.setProperty(gpuCacheLimit, it) } ?: System.clearProperty(gpuCacheLimit)
+    }
+
+    @Test
+    fun `Mac cache profile uses the launcher setting and retains explicit overrides`() {
+        System.clearProperty(gpuCacheLimit)
+        assertFalse(DesktopBootstrap.configureMacGpuCache(null))
+        assertFalse(DesktopBootstrap.configureMacGpuCache("0"))
+        assertNull(System.getProperty(gpuCacheLimit))
+
+        assertTrue(DesktopBootstrap.configureMacGpuCache("1"))
+        assertEquals("16M", System.getProperty(gpuCacheLimit))
+
+        System.setProperty(gpuCacheLimit, "32M")
+        assertFalse(DesktopBootstrap.configureMacGpuCache("1"))
+        assertEquals("32M", System.getProperty(gpuCacheLimit))
     }
 
     @Test

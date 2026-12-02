@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.application
-import androidx.navigation.compose.rememberNavController
 import com.crosspaste.app.AppExitService
 import com.crosspaste.app.AppFileType
 import com.crosspaste.app.AppLaunchState
@@ -58,7 +57,6 @@ import com.crosspaste.ui.CrossPasteWindows
 import com.crosspaste.ui.LocalAppSizeValueState
 import com.crosspaste.ui.LocalDesktopAppSizeValueState
 import com.crosspaste.ui.LocalExitApplication
-import com.crosspaste.ui.LocalNavHostController
 import com.crosspaste.ui.theme.DesktopTheme
 import com.crosspaste.utils.DesktopDeviceUtils
 import com.crosspaste.utils.DesktopLocaleUtils
@@ -618,6 +616,7 @@ class CrossPaste {
                 // Before anything touches AWT (incl. the headless probe below).
                 bootstrap()
                 headless = args.contains("--headless") || java.awt.GraphicsEnvironment.isHeadless()
+                if (!headless) DesktopBootstrap.configureGuiMemory(logger)
                 DesktopBootstrap.preStart(logger)
                 initModule()
             } catch (e: Throwable) {
@@ -658,8 +657,6 @@ class CrossPaste {
                         }
                     }
 
-                    val navController = rememberNavController()
-
                     LaunchedEffect(Unit) {
                         if (!globalListener.isRegistered()) {
                             globalListener.start()
@@ -670,7 +667,6 @@ class CrossPaste {
                         LocalAppSizeValueState provides appSizeValue,
                         LocalDesktopAppSizeValueState provides appSizeValue,
                         LocalExitApplication provides exitApplication,
-                        LocalNavHostController provides navController,
                     ) {
                         DesktopTheme {
                             CrossPasteWindows(exiting)

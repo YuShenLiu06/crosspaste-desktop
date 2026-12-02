@@ -358,6 +358,8 @@ abstract class DesktopAppWindowManager(
 
     abstract fun stopWindowService()
 
+    internal open suspend fun releaseIdleWindowMemory() = Unit
+
     fun getCurrentMainWindowInfo(): WindowInfo = _mainWindowInfo.value
 
     fun getCurrentSearchWindowInfo(): WindowInfo = _searchWindowInfo.value
@@ -385,16 +387,15 @@ abstract class DesktopAppWindowManager(
                 trigger = windowTrigger,
             )
         mainCoroutineDispatcher.launch {
-            // AWT-level bring-to-front handles the already-visible case via the JVM's
-            // platform window APIs; focusMainWindow then runs the platform-specific
-            // aggressive activation (handles tray-menu focus race / app activation policy).
-            mainComposeWindow?.let { window ->
-                if (window.state == Frame.ICONIFIED) {
-                    window.state = Frame.NORMAL
-                }
-                window.toFront()
-                window.requestFocus()
+            pollUntil(FOREGROUND_TIMEOUT, FOREGROUND_POLL_INTERVAL) {
+                mainComposeWindow?.isShowing == true || !_mainWindowInfo.value.show
             }
+            val window = mainComposeWindow?.takeIf { it.isShowing && _mainWindowInfo.value.show } ?: return@launch
+            if (window.state == Frame.ICONIFIED) {
+                window.state = Frame.NORMAL
+            }
+            window.toFront()
+            window.requestFocus()
             focusMainWindow(windowTrigger)
         }
     }

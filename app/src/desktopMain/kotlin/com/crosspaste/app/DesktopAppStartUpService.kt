@@ -8,6 +8,8 @@ import com.crosspaste.utils.getAppEnvUtils
 import com.crosspaste.utils.getSystemProperty
 import io.github.oshai.kotlinlogging.KLogger
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 class DesktopAppStartUpService(
     appLaunchState: DesktopAppLaunchState,
@@ -22,7 +24,7 @@ class DesktopAppStartUpService(
 
     private val appStartUpService: AppStartUpService =
         if (platform.isMacos()) {
-            MacAppStartUpService(configManager, appPathProvider)
+            MacAppStartUpService(configManager, appPathProvider, platform.arch, getSystemProperty().get("mac.bundleID"))
         } else if (platform.isWindows()) {
             WindowsAppStartUpService(appLaunchState, appPathProvider, configManager)
         } else if (platform.isLinux()) {
@@ -59,16 +61,18 @@ class DesktopAppStartUpService(
 
 class MacAppStartUpService(
     private val configManager: DesktopConfigManager,
-    private val appPathProvider: AppPathProvider,
+    appPathProvider: AppPathProvider,
+    architecture: String,
+    private val bundleId: String,
 ) : AppStartUpService {
 
     private val logger: KLogger = KotlinLogging.logger {}
 
-    private val crosspasteBundleID = getSystemProperty().get("mac.bundleID")
+    private val plistPath = appPathProvider.userHome.resolve("Library/LaunchAgents/$bundleId.plist")
 
-    private val plist = "$crosspasteBundleID.plist"
+    private val executable = appPathProvider.pasteAppPath.resolve("Contents/MacOS/CrossPaste").toString()
 
-    private val filePersist = FilePersist
+    private val useSpaceEfficientAllocator = architecture == "aarch64" || architecture == "arm64"
 
     override fun followConfig() {
         if (configManager.getCurrentConfig().enableAutoStartUp) {
@@ -78,54 +82,77 @@ class MacAppStartUpService(
         }
     }
 
-    override fun isAutoStartUp(): Boolean =
-        appPathProvider.userHome
-            .resolve("Library/LaunchAgents/$plist")
-            .toFile()
-            .exists()
+    override fun isAutoStartUp(): Boolean = plistPath.toFile().exists()
 
     override fun makeAutoStartUp() {
         runCatching {
-            if (!isAutoStartUp()) {
+            val path = plistPath.toNioPath()
+            val newPlist = if (useSpaceEfficientAllocator) Files.notExists(path, NOFOLLOW_LINKS) else !isAutoStartUp()
+            val legacy = launchAgentPlist(executable)
+            if (newPlist) {
                 logger.info { "Make auto startup" }
-                val plistPath = appPathProvider.userHome.resolve("Library/LaunchAgents/$plist")
-                filePersist
-                    .createOneFilePersist(plistPath)
-                    .saveBytes(
-                        """
-                        <?xml version="1.0" encoding="UTF-8"?>
-                        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-                        <plist version="1.0">
-                        <dict>
-                            <key>Label</key>
-                            <string>$crosspasteBundleID</string>
-                            <key>ProgramArguments</key>
-                            <array>
-                                <string>${
-                            appPathProvider.pasteAppPath.resolve("Contents/MacOS/CrossPaste")
-                        }</string>
-                                <string>--minimize</string>
-                            </array>
-                            <key>RunAtLoad</key>
-                            <true/>
-                        </dict>
-                        </plist>
-                        """.trimIndent().encodeToByteArray(),
-                    )
+            } else {
+                if (!useSpaceEfficientAllocator || !Files.isRegularFile(path, NOFOLLOW_LINKS)) return@runCatching
+                val original = legacy.encodeToByteArray()
+                // Match the exact previous template, including the current executable path.
+                val matches =
+                    Files.newInputStream(path, NOFOLLOW_LINKS).use {
+                        it.readNBytes(original.size + 1).contentEquals(original)
+                    }
+                if (!matches) return@runCatching
+                logger.info { "Update auto startup allocator environment" }
             }
+            val contents = if (useSpaceEfficientAllocator) spaceEfficientLaunchAgentPlist() else legacy
+            FilePersist.createOneFilePersist(plistPath).saveBytes(contents.encodeToByteArray())
         }.onFailure { e ->
             logger.error(e) { "Failed to make auto startup" }
         }
+    }
+
+    private fun launchAgentPlist(program: String): String =
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>$bundleId</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>$program</string>
+                <string>--minimize</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+        </dict>
+        </plist>
+        """.trimIndent()
+
+    private fun spaceEfficientLaunchAgentPlist(): String {
+        val program =
+            executable
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+        return launchAgentPlist(program).replace(
+            "\n</dict>",
+            "\n" +
+                """
+                |    <key>EnvironmentVariables</key>
+                |    <dict>
+                |        <key>MallocSpaceEfficient</key>
+                |        <string>1</string>
+                |    </dict>
+                |</dict>
+                """.trimMargin(),
+        )
     }
 
     override fun removeAutoStartUp() {
         runCatching {
             if (isAutoStartUp()) {
                 logger.info { "Remove auto startup" }
-                appPathProvider.userHome
-                    .resolve("Library/LaunchAgents/$plist")
-                    .toFile()
-                    .delete()
+                plistPath.toFile().delete()
             }
         }.onFailure { e ->
             logger.error(e) { "Failed to remove auto startup" }

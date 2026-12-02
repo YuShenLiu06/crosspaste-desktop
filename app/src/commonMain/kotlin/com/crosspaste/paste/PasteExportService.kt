@@ -17,6 +17,9 @@ import com.crosspaste.utils.getFileUtils
 import com.crosspaste.utils.ioDispatcher
 import com.crosspaste.utils.namedScope
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,13 +43,28 @@ class PasteExportService(
 
     private val mutex = Mutex()
 
+    data class ExportProgress(
+        internal val pendingExports: Int = 0,
+        val fraction: Float = 0f,
+    ) {
+        val isExporting: Boolean get() = pendingExports > 0
+    }
+
+    private val _exportProgress = MutableStateFlow(ExportProgress())
+    val exportProgress = _exportProgress.asStateFlow()
+
     fun export(
         pasteExportParam: PasteExportParam,
-        updateProgress: (Float) -> Unit,
+        updateProgress: (Float) -> Unit = {},
     ) {
+        _exportProgress.update { it.copy(pendingExports = it.pendingExports + 1) }
         ioCoroutineDispatcher.launch {
             mutex.withLock {
-                doExport(pasteExportParam, updateProgress)
+                try {
+                    doExport(pasteExportParam, updateProgress)
+                } finally {
+                    _exportProgress.update { ExportProgress(pendingExports = it.pendingExports - 1) }
+                }
             }
         }
     }
@@ -97,6 +115,7 @@ class PasteExportService(
                                                 } else {
                                                     0.99f
                                                 }
+                                            _exportProgress.update { it.copy(fraction = currentProgress) }
                                             updateProgress(currentProgress)
                                         },
                                     )

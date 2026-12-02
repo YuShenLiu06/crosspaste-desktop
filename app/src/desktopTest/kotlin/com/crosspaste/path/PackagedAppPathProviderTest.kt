@@ -52,6 +52,32 @@ class PackagedAppPathProviderTest {
     }
 
     @Test
+    fun `macos Gradle resources resolve bundle and runtime outside the app payload`() {
+        val bundle = tempDir.toOkioPath().resolve("CrossPaste QA.app")
+        val resources = bundle.resolve("Contents/app/resources")
+        givenResourcesDir(resources.toString())
+
+        val provider = MacosAppPathProvider()
+
+        assertEquals(bundle, provider.pasteAppPath)
+        assertEquals(resources, provider.pasteAppJarPath)
+        assertEquals(bundle.resolve("Contents/runtime/Contents/Home/lib"), provider.pasteAppExePath)
+    }
+
+    @Test
+    fun `macos non bundle resource directory keeps its existing parent paths`() {
+        val root = tempDir.toOkioPath().resolve("external/Contents")
+        val resources = root.resolve("app/resources")
+        givenResourcesDir(resources.toString())
+
+        val provider = MacosAppPathProvider()
+
+        assertEquals(root, provider.pasteAppPath)
+        assertEquals(resources, provider.pasteAppJarPath)
+        assertEquals(root.resolve("app/runtime/Contents/Home/lib"), provider.pasteAppExePath)
+    }
+
+    @Test
     fun `windows resource path is normalized before resolving the install root`() {
         val root = tempDir.toOkioPath().resolve("CrossPaste")
         givenResourcesDir("$root/app/runtime/..")

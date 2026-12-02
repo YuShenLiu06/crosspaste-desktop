@@ -172,6 +172,7 @@ class WinAppWindowManager(
     override suspend fun focusMainWindow(windowTrigger: WindowTrigger) {
         // Wait for the window to be ready, otherwise bringToFront may cause the window to fail to get focus
         delay(500.milliseconds)
+        if (!getCurrentMainWindowInfo().show || mainComposeWindow?.isShowing != true) return
         WindowsFocusUtils.bringToFront(
             windowFocusRecorder.lastWinAppInfo.value?.getThreadId(winAppInfoCaches),
             mainHWND,

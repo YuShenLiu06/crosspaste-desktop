@@ -68,7 +68,7 @@ class PastePanelViewModel(
                     }
             }.stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
                 initialValue = emptyList(),
             )
 
@@ -78,7 +78,7 @@ class PastePanelViewModel(
             highlightedId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0),
             initialValue = -1,
         )
 
