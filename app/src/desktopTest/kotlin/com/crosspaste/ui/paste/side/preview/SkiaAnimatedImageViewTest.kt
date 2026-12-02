@@ -4,6 +4,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.IntSize
+import com.crosspaste.image.DesktopImageHandler
+import com.crosspaste.image.readGifLogicalSize
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -58,40 +61,43 @@ class SkiaAnimatedImageViewTest {
     }
 
     @Test
-    fun `gif preflight reads only a complete logical screen descriptor`() {
-        val file = createTempFile(suffix = ".gif")
-        try {
-            val path = file.toOkioPath()
-            val header =
-                ByteBuffer
-                    .allocate(13)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .put("GIF87a".encodeToByteArray())
-                    .putShort(40_000.toShort())
-                    .putShort(2160)
-                    .array()
-            file.writeBytes(header)
-            assertEquals(Size(40_000f, 2160f), readGifLogicalSize(path))
+    fun `gif preflight reads only a complete logical screen descriptor`() =
+        runTest {
+            val file = createTempFile(suffix = ".GIF")
+            try {
+                val path = file.toOkioPath()
+                val size = IntSize(40_000, 2160)
+                val header =
+                    ByteBuffer
+                        .allocate(13)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put("GIF87a".encodeToByteArray())
+                        .putShort(size.width.toShort())
+                        .putShort(size.height.toShort())
+                        .array()
+                file.writeBytes(header)
+                assertEquals(size, readGifLogicalSize(path))
+                assertEquals(size, DesktopImageHandler.readSize(path))
 
-            header[4] = '9'.code.toByte()
-            file.writeBytes(header)
-            assertEquals(Size(40_000f, 2160f), readGifLogicalSize(path))
+                header[4] = '9'.code.toByte()
+                file.writeBytes(header)
+                assertEquals(size, readGifLogicalSize(path))
 
-            file.writeBytes(header.copyOf(12))
-            assertNull(readGifLogicalSize(path))
-            header[0] = 'X'.code.toByte()
-            file.writeBytes(header)
-            assertNull(readGifLogicalSize(path))
+                file.writeBytes(header.copyOf(12))
+                assertNull(readGifLogicalSize(path))
+                header[0] = 'X'.code.toByte()
+                file.writeBytes(header)
+                assertNull(readGifLogicalSize(path))
 
-            header[0] = 'G'.code.toByte()
-            header[6] = 0
-            header[7] = 0
-            file.writeBytes(header)
-            assertNull(readGifLogicalSize(path))
-        } finally {
-            file.deleteIfExists()
+                header[0] = 'G'.code.toByte()
+                header[6] = 0
+                header[7] = 0
+                file.writeBytes(header)
+                assertNull(readGifLogicalSize(path))
+            } finally {
+                file.deleteIfExists()
+            }
         }
-    }
 
     @Test
     fun `gif poster preserves an offset frame that extends past the logical screen`() {

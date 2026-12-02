@@ -1,6 +1,7 @@
 package com.crosspaste.image
 
 import androidx.compose.ui.unit.IntSize
+import com.crosspaste.utils.extension
 import com.crosspaste.utils.getFileUtils
 import com.crosspaste.utils.noOptionParent
 import com.drew.imaging.ImageMetadataReader
@@ -20,9 +21,23 @@ import kotlinx.io.Source
 import kotlinx.io.asInputStream
 import okio.Path
 import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.imageio.ImageIO
 
 private typealias SizeExtractor = (Metadata) -> IntSize?
+
+// The logical screen descriptor gives the GIF canvas size without scanning its frames.
+internal fun readGifLogicalSize(path: Path): IntSize? {
+    val header = path.toFile().inputStream().use { it.readNBytes(13) }
+    if (header.size != 13) return null
+    val signature = header.decodeToString(endIndex = 6)
+    if (signature != "GIF87a" && signature != "GIF89a") return null
+    val dimensions = ByteBuffer.wrap(header, 6, 4).order(ByteOrder.LITTLE_ENDIAN)
+    val width = dimensions.short.toInt() and 0xFFFF
+    val height = dimensions.short.toInt() and 0xFFFF
+    return if (width > 0 && height > 0) IntSize(width, height) else null
+}
 
 object DesktopImageHandler : ImageHandler<BufferedImage> {
 
@@ -131,6 +146,9 @@ object DesktopImageHandler : ImageHandler<BufferedImage> {
 
     override suspend fun readSize(imagePath: Path): IntSize? =
         runCatching {
+            if (imagePath.extension.equals("gif", ignoreCase = true)) {
+                readGifLogicalSize(imagePath)?.let { return@runCatching it }
+            }
             val metadata = ImageMetadataReader.readMetadata(imagePath.toFile())
             extractors.firstNotNullOfOrNull { extractor -> extractor(metadata) }?.let { size ->
                 // Skia (and so Coil) decodes JPEGs already rotated by their EXIF

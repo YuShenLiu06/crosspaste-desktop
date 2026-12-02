@@ -5,9 +5,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +27,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import coil3.ImageLoader
 import coil3.PlatformContext
+import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.rounded.Broken_image
 import com.crosspaste.app.UserAttentionService
 import com.crosspaste.i18n.GlobalCopywriter
 import com.crosspaste.image.ImageHandler
@@ -38,8 +45,10 @@ import com.crosspaste.ui.base.ImageInfoLabel
 import com.crosspaste.ui.base.ImageResolution
 import com.crosspaste.ui.base.SmartImageDisplayStrategy
 import com.crosspaste.ui.paste.PasteDataScope
+import com.crosspaste.ui.theme.AppUISize.gigantic
 import com.crosspaste.ui.theme.AppUISize.medium
 import com.crosspaste.ui.theme.AppUISize.small2X
+import com.crosspaste.ui.theme.AppUISize.tiny
 import com.crosspaste.ui.theme.AppUISize.tiny3X
 import com.crosspaste.utils.extension
 import com.crosspaste.utils.getFileUtils
@@ -142,6 +151,30 @@ fun PasteDataScope.ImageSidePreviewView() {
             )
         }
     }
+}
+
+@Composable
+internal fun ImagePreviewLoadingIndicator() {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(gigantic),
+            strokeWidth = tiny,
+        )
+    }
+}
+
+@Composable
+internal fun ImagePreviewBrokenIcon(name: String) {
+    Icon(
+        imageVector = MaterialSymbols.Rounded.Broken_image,
+        contentDescription = name,
+        modifier = Modifier.size(gigantic),
+        tint = MaterialTheme.colorScheme.onBackground,
+    )
 }
 
 @Composable

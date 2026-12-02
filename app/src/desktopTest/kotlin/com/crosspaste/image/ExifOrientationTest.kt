@@ -99,6 +99,7 @@ class ExifOrientationTest {
                 val rotated = File(dir, "rotated.jpg").apply { writeBytes(withOrientation(landscapeJpeg(), 6)) }
                 val mirrored = File(dir, "mirrored.jpg").apply { writeBytes(withOrientation(landscapeJpeg(), 2)) }
                 val plain = File(dir, "plain.jpg").apply { writeBytes(landscapeJpeg()) }
+                val mislabeled = File(dir, "rotated.gif").apply { writeBytes(rotated.readBytes()) }
 
                 val rotatedSize = DesktopImageHandler.readSize(rotated.toOkioPath())!!
                 val mirroredSize = DesktopImageHandler.readSize(mirrored.toOkioPath())!!
@@ -107,6 +108,7 @@ class ExifOrientationTest {
                 assertEquals(height to width, rotatedSize.width to rotatedSize.height)
                 assertEquals(width to height, mirroredSize.width to mirroredSize.height)
                 assertEquals(width to height, plainSize.width to plainSize.height)
+                assertEquals(rotatedSize, DesktopImageHandler.readSize(mislabeled.toOkioPath()))
             } finally {
                 dir.deleteRecursively()
             }

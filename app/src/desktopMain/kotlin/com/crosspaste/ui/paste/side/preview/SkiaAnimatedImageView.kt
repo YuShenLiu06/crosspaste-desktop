@@ -1,13 +1,6 @@
 package com.crosspaste.ui.paste.side.preview
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,17 +9,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.rounded.Broken_image
+import com.crosspaste.image.readGifLogicalSize
 import com.crosspaste.ui.base.SmartImageDisplayStrategy
-import com.crosspaste.ui.theme.AppUISize.gigantic
-import com.crosspaste.ui.theme.AppUISize.tiny
 import com.crosspaste.utils.extension
 import com.crosspaste.utils.ioDispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -42,8 +31,6 @@ import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.w3c.dom.Element
 import java.awt.image.BufferedImage
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import javax.imageio.ImageIO
 import kotlin.math.ceil
 import kotlin.time.Duration.Companion.milliseconds
@@ -181,7 +168,8 @@ fun SkiaAnimatedImageView(
             val posterState =
                 withContext(ioDispatcher) {
                     try {
-                        val logicalSize = readGifLogicalSize(path)
+                        val logicalSize =
+                            readGifLogicalSize(path)?.let { Size(it.width.toFloat(), it.height.toFloat()) }
                         ensureActive()
                         if (logicalSize != null && logicalSize.exceedsAnimationLimit()) {
                             return@withContext gifPosterState(path, logicalSize)
@@ -223,8 +211,8 @@ fun SkiaAnimatedImageView(
     }
 
     when (val current = frameState) {
-        FrameState.Loading -> LoadingIndicator()
-        FrameState.Failed -> BrokenIcon(path.name)
+        FrameState.Loading -> ImagePreviewLoadingIndicator()
+        FrameState.Failed -> ImagePreviewBrokenIcon(path.name)
         is FrameState.Ready -> {
             val displayResult =
                 remember(current.srcSize, targetSizePx) {
@@ -245,19 +233,6 @@ fun SkiaAnimatedImageView(
 }
 
 private fun Size.exceedsAnimationLimit(): Boolean = width.toLong() * height.toLong() > MAX_ANIMATED_PREVIEW_PIXELS
-
-// The header and logical screen descriptor are enough to bypass the encoded-data
-// copy for oversized GIFs. Leave incomplete or other formats to Skia.
-internal fun readGifLogicalSize(path: Path): Size? {
-    val header = path.toFile().inputStream().use { it.readNBytes(13) }
-    if (header.size != 13) return null
-    val signature = header.decodeToString(endIndex = 6)
-    if (signature != "GIF87a" && signature != "GIF89a") return null
-    val dimensions = ByteBuffer.wrap(header, 6, 4).order(ByteOrder.LITTLE_ENDIAN)
-    val width = dimensions.short.toInt() and 0xFFFF
-    val height = dimensions.short.toInt() and 0xFFFF
-    return if (width > 0 && height > 0) Size(width.toFloat(), height.toFloat()) else null
-}
 
 private fun gifPosterState(
     path: Path,
@@ -362,28 +337,4 @@ private class SkiaBitmapBuffer(
     override fun asImageBitmap(): ImageBitmap = bitmap.asComposeImageBitmap()
 
     override fun close() = bitmap.close()
-}
-
-@Composable
-private fun LoadingIndicator() {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(gigantic),
-            strokeWidth = tiny,
-        )
-    }
-}
-
-@Composable
-private fun BrokenIcon(name: String) {
-    Icon(
-        imageVector = MaterialSymbols.Rounded.Broken_image,
-        contentDescription = name,
-        modifier = Modifier.size(gigantic),
-        tint = MaterialTheme.colorScheme.onBackground,
-    )
 }
